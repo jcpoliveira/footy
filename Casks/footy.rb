@@ -1,7 +1,7 @@
 # version and sha256 are updated by .github/workflows/release.yml on every release.
 cask "footy" do
-  version "0.0.3"
-  sha256 "845b236e110f727ce66170a8a1bc58a6da6eb32ac141da7fe76561c7596488fd"
+  version "0.0.4"
+  sha256 "0b88b022faf6ab13e2a4073ffef1c46bff76f758e211f47925839a1ac88b2b98"
 
   url "https://github.com/jcpoliveira/footy/releases/download/v#{version}/Footy-#{version}.zip"
   name "Footy"
