@@ -1,0 +1,25 @@
+# Zig build artifacts
+.zig-cache/
+zig-cache/
+zig-out/
+zig-pkg/
+
+# macOS
+.DS_Store
+._*
+*.dSYM/
+
+# Downloaded runtime libs and models (fetched by build/tools)
+*.dylib
+*.onnx
+*.tar.bz2
+
+# Logs
+nohup.out
+*.log
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
