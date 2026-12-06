@@ -13,7 +13,11 @@ jobs:
   release:
     runs-on: macos-15 # Apple Silicon
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch SHA-256 repos, so clone by tag name.
+      - name: Checkout
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: mlugg/setup-zig@v2
         with:
@@ -39,8 +43,8 @@ jobs:
 
       - name: Update cask
         run: |
-          git fetch origin main
-          git checkout main
+          git fetch --depth 1 origin main
+          git checkout -B main FETCH_HEAD
           sed -i '' -e "s/^  version \".*\"/  version \"$VERSION\"/" \
                     -e "s/^  sha256 \".*\"/  sha256 \"$SHA256\"/" Casks/footy.rb
           git config user.name "github-actions[bot]"
