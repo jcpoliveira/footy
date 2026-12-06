@@ -1,7 +1,7 @@
 # Footy
 
 A small macOS menu bar app, written in Zig, that reads text aloud with local
-text-to-speech models. It has no Dock icon; a boot icon sits in the menu bar.
+text-to-speech models. 
 
 - Press a global shortcut to read the selected text in any app. If nothing is
   selected, it can read the clipboard instead.
@@ -12,26 +12,12 @@ text-to-speech models. It has no Dock icon; a boot icon sits in the menu bar.
   run on-device with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
   Each model has its own settings (voice, speed, pauses, …).
 
-AppKit is driven directly through the Objective-C runtime, so the code base
-is Zig only (no Swift or Objective-C sources).
-
 ## Install
 
 ```sh
 brew tap jcpoliveira/footy https://github.com/jcpoliveira/footy
 brew install --cask jcpoliveira/footy/footy   # the full name also trusts the tap
 ```
-
-## Release
-
-```sh
-git tag v0.1.0 && git push origin v0.1.0
-```
-
-The tag is the single source of truth for the version.
-`.github/workflows/release.yml` builds with `-Dversion=0.1.0` (written into
-`Info.plist`), publishes `Footy-0.1.0.zip` as a GitHub release, and commits the
-new `version` and `sha256` to `Casks/footy.rb`. Local builds report `0.0.0-dev`.
 
 ## Requirements
 
@@ -102,8 +88,6 @@ src/
 - [ ] model parking/loading
 - [ ] better menu
 - [ ] floating overlay
-- [ ] 
-- [ ] 
 - [ ] Add [mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift) as an
       engine backend, running models on the Apple Silicon GPU through MLX.
 - [ ] Support Qwen3-TTS 0.6B.
