@@ -32,6 +32,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.linkFramework("ApplicationServices", .{});
     exe.root_module.linkFramework("NaturalLanguage", .{});
     exe.root_module.linkFramework("CoreAudio", .{});
+    exe.root_module.linkFramework("ServiceManagement", .{});
     exe.root_module.linkSystemLibrary("objc", .{});
     exe.root_module.addLibraryPath(sherpa_dir.path(b, "lib"));
     exe.root_module.linkSystemLibrary("sherpa-onnx-c-api", .{});

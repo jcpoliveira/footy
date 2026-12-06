@@ -43,6 +43,7 @@ const fallback_option = 1;
 const beep_before_option = 2;
 const beep_after_option = 3;
 const emoji_option = 4;
+const launch_option = 5;
 var options = [_]Option{
     .{
         .defaults_key = "MindfulOfMarkdown",
@@ -75,6 +76,12 @@ var options = [_]Option{
         .description = "Say emoji and emoticons by name: 🙂 and :) become \"smiling face emoji\". " ++
             "Otherwise most voices skip them.",
         .default = false,
+    },
+    .{
+        .defaults_key = "LaunchOnStartup",
+        .title = "Launch on startup",
+        .description = "Start Footy automatically when you log in.",
+        .default = true,
     },
 };
 
@@ -146,6 +153,7 @@ pub fn createPage() Id {
         top += 64;
     }
 
+    applyLaunchOnStartup(options[launch_option].enabled);
     hotkey.install(&onHotkey);
     loadSaved();
     updateTitle();
@@ -188,6 +196,23 @@ fn optionToggled(_: Id, _: Sel, sender: ?Id) callconv(.c) void {
     const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
     send(void, defaults, "setBool:forKey:", .{ if (option.enabled) objc.YES else objc.NO, nsString(option.defaults_key) });
     debug.log(objc.concat(.{ nsString(option.title), nsString(if (option.enabled) ": on" else ": off") }));
+    if (option == &options[launch_option]) applyLaunchOnStartup(option.enabled);
+}
+
+// SMAppServiceStatus
+const SMAppServiceStatusEnabled: objc.NSInteger = 1;
+
+/// Adds or removes Footy from the user's Login Items.
+fn applyLaunchOnStartup(enabled: bool) void {
+    const service = send(Id, objc.class("SMAppService"), "mainAppService", .{});
+    const registered = send(objc.NSInteger, service, "status", .{}) == SMAppServiceStatusEnabled;
+    if (enabled == registered) return;
+    var err: ?Id = null;
+    const ok = send(objc.BOOL, service, if (enabled) "registerAndReturnError:" else "unregisterAndReturnError:", .{&err});
+    if (ok == objc.NO) {
+        const reason = if (err) |e| send(Id, e, "localizedDescription", .{}) else nsString("unknown error");
+        debug.log(objc.concat(.{ nsString("could not update login item: "), reason }));
+    }
 }
 
 fn loadSaved() void {
