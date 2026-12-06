@@ -33,10 +33,13 @@ const Match = struct { name: []const u8, end: usize };
 
 /// Appends " name emoji ", adding spaces only where the neighbours need them.
 fn say(gpa: Allocator, out: *std.ArrayList(u8), name: []const u8, text: []const u8, end: usize) Allocator.Error!void {
-    if (out.items.len > 0 and !std.ascii.isWhitespace(out.items[out.items.len - 1])) try out.append(gpa, ' ');
+    if (out.items.len > 0) {
+        const last = out.items[out.items.len - 1];
+        if (!std.ascii.isWhitespace(last) and !std.ascii.isPunctuation(last)) try out.append(gpa, ' ');
+    }
     try out.appendSlice(gpa, name);
     try out.appendSlice(gpa, " emoji");
-    if (end < text.len and !std.ascii.isWhitespace(text[end]) and !isClosingPunctuation(text[end])) {
+    if (end < text.len and !std.ascii.isWhitespace(text[end]) and !std.ascii.isPunctuation(text[end])) {
         try out.append(gpa, ' ');
     }
 }
@@ -124,8 +127,6 @@ const emoticons = [_]Entry{
     .{ ":O", "surprised face" },
     .{ ":-o", "surprised face" },
     .{ ":o", "surprised face" },
-    .{ ":-|", "neutral face" },
-    .{ ":|", "neutral face" },
     .{ ":-/", "confused face" },
     .{ ":/", "confused face" },
     .{ ":-\\", "confused face" },
@@ -607,4 +608,6 @@ test "emoticons as whole words" {
     try expectSpeech("hmm :/", "hmm confused face emoji");
     try expectSpeech("a:)b x:D XDD", "a:)b x:D XDD");
     try expectSpeech("¯\\_(ツ)_/¯ whatever", "shrug emoji whatever");
+    // Table delimiter rows must survive for markdown table detection.
+    try expectSpeech("| :-| -: |", "| :-| -: |");
 }

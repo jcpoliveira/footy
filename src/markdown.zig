@@ -220,8 +220,14 @@ const Converter = struct {
             const ch = s[i];
             switch (ch) {
                 '\\' => {
-                    if (i + 1 < s.len and std.ascii.isPunctuation(s[i + 1])) try c.put(s[i + 1]);
-                    i += 2;
+                    // CommonMark: only punctuation can be escaped; otherwise the backslash is literal.
+                    if (i + 1 < s.len and std.ascii.isPunctuation(s[i + 1])) {
+                        try c.put(s[i + 1]);
+                        i += 2;
+                    } else {
+                        try c.put('\\');
+                        i += 1;
+                    }
                     continue;
                 },
                 '`' => {
@@ -321,8 +327,10 @@ fn content(raw: []const u8) []const u8 {
 }
 
 /// Index of the first line after a leading YAML front matter block, or 0.
+/// A leading "---" only opens front matter when the next line looks like YAML ("key: value").
 fn frontMatterEnd(lines: []const []const u8) usize {
-    if (lines.len == 0 or !std.mem.eql(u8, std.mem.trim(u8, lines[0], " \t"), "---")) return 0;
+    if (lines.len < 2 or !std.mem.eql(u8, std.mem.trim(u8, lines[0], " \t"), "---")) return 0;
+    if (std.mem.indexOfScalar(u8, lines[1], ':') == null) return 0;
     for (lines[1..], 1..) |line, i| {
         const t = std.mem.trim(u8, line, " \t");
         if (std.mem.eql(u8, t, "---") or std.mem.eql(u8, t, "...")) return i + 1;
@@ -596,6 +604,7 @@ fn parseEntity(s: []const u8, amp: usize) ?Entity {
         const hex = name[1] == 'x' or name[1] == 'X';
         const digits = if (hex) name[2..] else name[1..];
         const value = std.fmt.parseInt(u21, digits, if (hex) 16 else 10) catch return null;
+        if (value == 0) return null; // a NUL would truncate the C string
         return .{ .codepoint = value, .end = end };
     }
     const named = [_]struct { []const u8, u21 }{
@@ -612,7 +621,7 @@ fn parseEntity(s: []const u8, amp: usize) ?Entity {
 
 /// End of a GitHub-style `:shortcode:` starting at `colon`, if it is one.
 fn shortcodeEnd(s: []const u8, colon: usize) ?usize {
-    if (colon > 0 and std.ascii.isAlphanumeric(s[colon - 1])) return null;
+    if (colon > 0 and (std.ascii.isAlphanumeric(s[colon - 1]) or s[colon - 1] == ':')) return null;
     var i = colon + 1;
     var has_letter = false;
     while (i < s.len) : (i += 1) {
@@ -622,7 +631,7 @@ fn shortcodeEnd(s: []const u8, colon: usize) ?usize {
         } else if (!std.ascii.isDigit(b) and b != '_' and b != '+' and b != '-') break;
     }
     if (!has_letter or i >= s.len or s[i] != ':') return null;
-    if (i + 1 < s.len and std.ascii.isAlphanumeric(s[i + 1])) return null;
+    if (i + 1 < s.len and (std.ascii.isAlphanumeric(s[i + 1]) or s[i + 1] == ':')) return null;
     return i + 1;
 }
 
@@ -695,6 +704,8 @@ test "emphasis markers are removed but literal symbols survive" {
     try expectSpeech("**bold**, *it*, __b__, _i_ and ~~gone~~", "bold, it, b, i and gone.");
     try expectSpeech("snake_case_name and 2*3 and a * b", "snake_case_name and 2*3 and a * b.");
     try expectSpeech("Escaped \\*stars\\* stay", "Escaped *stars* stay.");
+    try expectSpeech("Open C:\\Users\\jco\\notes now", "Open C:\\Users\\jco\\notes now.");
+    try expectSpeech("caf\\\u{e9}", "caf\\\u{e9}.");
     try expectSpeech("It takes ~5 minutes", "It takes about 5 minutes.");
 }
 
@@ -703,12 +714,29 @@ test "html, entities, footnotes and shortcodes" {
     try expectSpeech("<!-- hidden -->\nVisible<!-- also hidden -->", "Visible.");
     try expectSpeech("<!--\nmulti\n-->\nAfter", "After.");
     try expectSpeech("A claim[^1] :rocket: at 10:30:00.\n\n[^1]: The source", "A claim at 10:30:00.\nThe source.");
+    try expectSpeech("Use std::io::stdin and std::chrono::seconds", "Use std::io::stdin and std::chrono::seconds.");
+    try expectSpeech("a &#0; b", "a &#0; b.");
 }
 
 test "front matter, rules and blockquotes" {
     try expectSpeech("---\ntitle: x\n---\n# Doc", "Doc.");
+    try expectSpeech("---\nIntro paragraph\n\n---\nMore", "Intro paragraph.\nMore.");
     try expectSpeech("Before\n\n***\n\nAfter", "Before.\nAfter.");
     try expectSpeech("> quoted\n> > nested", "quoted nested.");
+}
+
+test "emphasis around emoji is removed after the emoji pass" {
+    const emoji = @import("emoji.zig");
+    const gpa = std.testing.allocator;
+    const cases = [_][2][]const u8{
+        .{ "**\u{2705} Passed**", "check mark button emoji Passed." },
+        .{ "**Done \u{2705}**", "Done check mark button emoji." },
+    };
+    for (cases) |case| {
+        const spoken = try emoji.toSpeech(gpa, case[0]);
+        defer gpa.free(spoken);
+        try expectSpeech(spoken, case[1]);
+    }
 }
 
 test "markdown-only input becomes empty" {

@@ -119,7 +119,6 @@ const voice_setting = 1;
 const speed_setting = 2;
 const pause_setting = 3;
 const threads_setting = 4;
-const chunk_setting = 5;
 
 pub const engine: engine_mod.Engine = .{
     .id = "kokoro",
@@ -139,36 +138,9 @@ pub const engine: engine_mod.Engine = .{
             .control = .{ .choice = .{ .options = &voice_options, .filter_by = "language" } },
             .default = .{ .choice = 0 }, // af_heart
         },
-        .{
-            .key = "speed",
-            .label = "Speed",
-            .control = .{ .slider = .{ .min = 0.5, .max = 2.0, .step = 0.05, .format = .multiplier } },
-            .default = .{ .number = 1.0 },
-        },
-        .{
-            .key = "pause",
-            .label = "Pause between sentences",
-            .control = .{ .slider = .{ .min = 0.0, .max = 1.0, .step = 0.05, .format = .decimal } },
-            .default = .{ .number = 0.2 },
-            .help = "Silence inserted between sentences, relative to the default.",
-        },
-        .{
-            .key = "threads",
-            .label = "CPU threads",
-            .control = .{ .slider = .{ .min = 1, .max = 8, .step = 1, .format = .integer } },
-            .default = .{ .number = 4 },
-            .reloads_model = true,
-            .advanced = true,
-        },
-        .{
-            .key = "sentences_per_chunk",
-            .label = "Sentences per chunk",
-            .control = .{ .slider = .{ .min = 1, .max = 4, .step = 1, .format = .integer } },
-            .default = .{ .number = 1 },
-            .reloads_model = true,
-            .advanced = true,
-            .help = "How many sentences are synthesized together. 1 starts speaking soonest; more can sound smoother.",
-        },
+        sherpa_tts.speed,
+        sherpa_tts.pause,
+        sherpa_tts.threads,
     },
     .resolve = &resolve,
     .sample_text = &sampleText,
@@ -220,11 +192,11 @@ fn sampleText(s: *const Snapshot) [:0]const u8 {
     return effectiveLanguage(s).sample;
 }
 
-fn speakerId(name: []const u8) i32 {
-    for (speaker_names, 0..) |speaker, i| {
-        if (std.mem.eql(u8, speaker, name)) return @intCast(i);
-    }
-    unreachable;
+// Table checks: every voice is a known speaker, and every language has a voice.
+comptime {
+    @setEvalBranchQuota(100_000);
+    for (voice_options) |v| _ = sherpa_tts.speakerId(&speaker_names, v.id);
+    for (languages) |language| _ = engine_mod.firstInGroup(engine.settings[voice_setting].control.choice, language.option.id).?;
 }
 
 // Worker queue only.
@@ -232,13 +204,11 @@ fn speakerId(name: []const u8) i32 {
 const LoadConfig = struct {
     language: *const Language,
     threads: i32,
-    sentences_per_chunk: i32,
 
     fn of(s: *const Snapshot) LoadConfig {
         return .{
             .language = effectiveLanguage(s),
             .threads = @intFromFloat(s.number(threads_setting)),
-            .sentences_per_chunk = @intFromFloat(s.number(chunk_setting)),
         };
     }
 
@@ -246,7 +216,7 @@ const LoadConfig = struct {
     fn sameModel(a: LoadConfig, b: LoadConfig) bool {
         return std.mem.eql(u8, a.language.lexicons, b.language.lexicons) and
             std.mem.eql(u8, a.language.espeak, b.language.espeak) and
-            a.threads == b.threads and a.sentences_per_chunk == b.sentences_per_chunk;
+            a.threads == b.threads;
     }
 };
 
@@ -258,9 +228,7 @@ fn prepare(model_dir: [:0]const u8, s: *const Snapshot) ?u32 {
         if (current.config.sameModel(config)) return sherpa_tts.sampleRate(current.tts);
         unload();
     }
-    debug.postLog(objc.nsFormat("kokoro: loading for {s}, {d} threads, {d} sentence(s) per chunk…", .{
-        config.language.option.label, config.threads, config.sentences_per_chunk,
-    }));
+    debug.postLog(objc.nsFormat("kokoro: loading for {s}, {d} threads…", .{ config.language.option.label, config.threads }));
     const tts = create(model_dir, config) catch {
         debug.postLog(objc.nsString("kokoro: out of memory"));
         return null;
@@ -300,7 +268,6 @@ fn create(model_dir: [:0]const u8, config: LoadConfig) !?*const sherpa_tts.Tts {
     c.model.kokoro.length_scale = 1.0;
     c.model.num_threads = config.threads;
     c.model.provider = "cpu";
-    c.max_num_sentences = config.sentences_per_chunk;
     return sherpa_tts.create("kokoro", &c);
 }
 
@@ -308,7 +275,7 @@ fn generate(text: [:0]const u8, s: *const Snapshot, sink: engine_mod.Sink) void 
     sherpa_tts.generate(
         loaded.?.tts,
         text,
-        speakerId(voice_options[s.choice(voice_setting)].id),
+        sherpa_tts.speakerId(&speaker_names, voice_options[s.choice(voice_setting)].id),
         s.number(speed_setting),
         s.number(pause_setting),
         sink,

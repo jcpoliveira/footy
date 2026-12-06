@@ -9,6 +9,7 @@
 //! Both need the Accessibility permission. The ⌘C wait is asynchronous so the
 //! main thread never blocks.
 
+const std = @import("std");
 const objc = @import("objc.zig");
 const debug = @import("debug.zig");
 
@@ -49,8 +50,10 @@ extern var NSPasteboardTypeString: Id;
 pub const Callback = *const fn (?Id) void;
 
 const poll_interval_ns: i64 = 20_000_000;
-/// Give the frontmost app up to 300 ms to answer ⌘C.
+/// Give the frontmost app up to 300 ms to answer ⌘C before reporting no selection.
 const max_polls = 15;
+/// After that, check once more in case a slow app answers late and overwrites the clipboard.
+const late_check_ns: i64 = 500_000_000;
 
 var pending: ?Callback = null;
 /// Retained copy of the pasteboard items from before the synthetic ⌘C.
@@ -164,21 +167,57 @@ fn poll(_: ?*anyopaque) callconv(.c) void {
     const pb = pasteboard();
     if (send(objc.NSInteger, pb, "changeCount", .{}) != change_count_before) {
         const copied = send(?Id, pb, "stringForType:", .{NSPasteboardTypeString});
-        // Put back what the user had on the clipboard before the synthetic ⌘C.
-        _ = send(objc.NSInteger, pb, "clearContents", .{});
-        _ = send(objc.BOOL, pb, "writeObjects:", .{saved_items.?});
+        restore(pb, saved_items.?);
         const text = if (copied) |c| (if (isBlank(c)) null else c) else null;
         if (text != null) debug.log(nsString("selection: read via ⌘C"));
         return finish(text);
     }
     polls += 1;
-    // Nothing was copied, so nothing is selected; the clipboard was not touched.
-    if (polls >= max_polls) return finish(null);
+    if (polls >= max_polls) {
+        // Nothing copied yet: report no selection, but keep the snapshot so a
+        // late ⌘C answer can still be undone.
+        scheduleLateCheck(saved_items.?);
+        saved_items = null;
+        return finish(null);
+    }
     schedulePoll();
 }
 
+/// Puts back what the user had on the clipboard before the synthetic ⌘C.
+fn restore(pb: Id, items: Id) void {
+    _ = send(objc.NSInteger, pb, "clearContents", .{});
+    _ = send(objc.BOOL, pb, "writeObjects:", .{items});
+}
+
+/// State for one late check; owns its retained `items`, independent of any newer read.
+const LateCheck = struct {
+    items: Id,
+    change_count_before: objc.NSInteger,
+};
+
+fn scheduleLateCheck(items: Id) void {
+    const check = std.heap.c_allocator.create(LateCheck) catch {
+        send(void, items, "release", .{});
+        return;
+    };
+    check.* = .{ .items = items, .change_count_before = change_count_before };
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, late_check_ns), &_dispatch_main_q, check, &lateCheck);
+}
+
+fn lateCheck(context: ?*anyopaque) callconv(.c) void {
+    const check: *LateCheck = @ptrCast(@alignCast(context.?));
+    defer std.heap.c_allocator.destroy(check);
+    defer send(void, check.items, "release", .{});
+    const pb = pasteboard();
+    // Skip while a newer read is polling: restoring would look like its ⌘C answer.
+    if (pending == null and send(objc.NSInteger, pb, "changeCount", .{}) != check.change_count_before) {
+        debug.log(nsString("selection: late ⌘C answer, restoring clipboard"));
+        restore(pb, check.items);
+    }
+}
+
 fn finish(text: ?Id) void {
-    send(void, saved_items.?, "release", .{});
+    if (saved_items) |items| send(void, items, "release", .{});
     saved_items = null;
     const callback = pending.?;
     pending = null;

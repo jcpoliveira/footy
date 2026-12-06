@@ -1,7 +1,7 @@
 # Footy
 
 A small macOS menu bar app, written in Zig, that reads text aloud with local
-text-to-speech models. 
+text-to-speech models. Inspired by amazin STT app [Handy](https://handy.computer/). 
 
 - Press a global shortcut to read the selected text in any app. If nothing is
   selected, it can read the clipboard instead.
@@ -31,7 +31,7 @@ brew install --cask jcpoliveira/footy/footy   # the full name also trusts the ta
 
 ```sh
 zig build            # builds zig-out/Footy.app
-zig build test       # unit tests (Markdown conversion)
+zig build test       # unit tests (Markdown, emoji, text pieces)
 open zig-out/Footy.app
 ```
 
@@ -64,6 +64,7 @@ src/
   settings_ui.zig         settings controls generated from an engine's settings
   models.zig              Models tab: list, active model, download and install
   sherpa_tts.zig          helpers shared by the sherpa-onnx engines
+  text_pieces.zig         splits long text into pieces so memory stays bounded (with tests)
   kokoro.zig              Kokoro engine: languages, voices, synthesis
   kitten.zig              Kitten engine: voices, synthesis
   debug.zig               Debug tab: clipboard, spoken text, event log
@@ -79,7 +80,7 @@ src/
 - [ ] text cleaning
 - [ ] read numbers normaly
 - [ ] support abreviation list and custom pronunciation
-- [ ]email cleaning (signatures and quoted replies)
+- [ ] email cleaning (signatures and quoted replies)
 - [ ] table handling
 - [ ] lissening history and queue
 - [ ] media keys support include next&prev

@@ -77,7 +77,15 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    const pieces_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/text_pieces.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
     const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&b.addRunArtifact(pieces_tests).step);
     test_step.dependOn(&b.addRunArtifact(markdown_tests).step);
     test_step.dependOn(&b.addRunArtifact(emoji_tests).step);
 }

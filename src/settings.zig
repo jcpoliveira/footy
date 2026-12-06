@@ -1,6 +1,7 @@
 //! Settings tab: a shortcut recorder that registers a global hotkey, plus
 //! options for what the shortcut reads and how.
 
+const std = @import("std");
 const objc = @import("objc.zig");
 const ui = @import("ui.zig");
 const debug = @import("debug.zig");
@@ -28,6 +29,8 @@ const kVK_ForwardDelete: u16 = 0x75;
 const defaults_key_code = "ShortcutKeyCode";
 const defaults_modifiers = "ShortcutModifiers";
 const defaults_display = "ShortcutDisplay";
+/// Set once Footy has added itself to Login Items on first launch.
+const defaults_launch_initialized = "LaunchOnStartupInitialized";
 const NSControlStateValueOn: objc.NSInteger = 1;
 
 const Option = struct {
@@ -115,9 +118,18 @@ pub fn createPage() Id {
         .{ "keyDown:", "v@:@", &keyDown },
         .{ "performKeyEquivalent:", objc.bool_encoding ++ "@:@", &performKeyEquivalent },
         .{ "recorderClicked:", "v@:@", &recorderClicked },
+        .{ "windowDidResignKey:", "v@:@", &windowDidResignKey },
     });
     recorder = ui.button("FootyShortcutRecorder", nsString(""), null, "recorderClicked:");
     send(void, recorder, "setTarget:", .{recorder});
+    // AppKit doesn't resign first responder when the window loses key status,
+    // so stop recording there too or the hotkey stays unregistered.
+    send(void, send(Id, objc.class("NSNotificationCenter"), "defaultCenter", .{}), "addObserver:selector:name:object:", .{
+        recorder,
+        objc.sel("windowDidResignKey:"),
+        nsString("NSWindowDidResignKeyNotification"),
+        @as(?Id, null),
+    });
     ui.add(page, recorder, ui.rect(recorder_x, m, 180, 32), A.max_x | A.max_y);
 
     hint_label = ui.label(nsString(hint_text), ui.systemFont(11));
@@ -129,6 +141,11 @@ pub fn createPage() Id {
     });
     const controller = objc.new("FootySettingsController");
     const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
+    // Add Footy to Login Items on first launch only; afterwards the user owns it.
+    if (send(?Id, defaults, "objectForKey:", .{nsString(defaults_launch_initialized)}) == null) {
+        applyLaunchOnStartup(true);
+        send(void, defaults, "setBool:forKey:", .{ objc.YES, nsString(defaults_launch_initialized) });
+    }
     var top = m + 72;
     for (&options, 0..) |*option, index| {
         const registered = send(Id, objc.class("NSDictionary"), "dictionaryWithObject:forKey:", .{
@@ -136,7 +153,10 @@ pub fn createPage() Id {
             nsString(option.defaults_key),
         });
         send(void, defaults, "registerDefaults:", .{registered});
-        option.enabled = send(objc.BOOL, defaults, "boolForKey:", .{nsString(option.defaults_key)}) == objc.YES;
+        option.enabled = if (index == launch_option)
+            loginItemEnabled()
+        else
+            send(objc.BOOL, defaults, "boolForKey:", .{nsString(option.defaults_key)}) == objc.YES;
 
         const checkbox = send(Id, objc.class("NSButton"), "checkboxWithTitle:target:action:", .{
             nsString(option.title),
@@ -153,7 +173,6 @@ pub fn createPage() Id {
         top += 64;
     }
 
-    applyLaunchOnStartup(options[launch_option].enabled);
     hotkey.install(&onHotkey);
     loadSaved();
     updateTitle();
@@ -196,17 +215,27 @@ fn optionToggled(_: Id, _: Sel, sender: ?Id) callconv(.c) void {
     const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
     send(void, defaults, "setBool:forKey:", .{ if (option.enabled) objc.YES else objc.NO, nsString(option.defaults_key) });
     debug.log(objc.concat(.{ nsString(option.title), nsString(if (option.enabled) ": on" else ": off") }));
-    if (option == &options[launch_option]) applyLaunchOnStartup(option.enabled);
+    if (option == &options[launch_option]) {
+        applyLaunchOnStartup(option.enabled);
+        // Show the real state in case registering failed or needs approval.
+        option.enabled = loginItemEnabled();
+        send(void, checkbox, "setState:", .{@as(objc.NSInteger, if (option.enabled) NSControlStateValueOn else 0)});
+    }
 }
 
 // SMAppServiceStatus
 const SMAppServiceStatusEnabled: objc.NSInteger = 1;
 
+/// Whether Footy is currently in the user's Login Items.
+fn loginItemEnabled() bool {
+    const service = send(Id, objc.class("SMAppService"), "mainAppService", .{});
+    return send(objc.NSInteger, service, "status", .{}) == SMAppServiceStatusEnabled;
+}
+
 /// Adds or removes Footy from the user's Login Items.
 fn applyLaunchOnStartup(enabled: bool) void {
+    if (enabled == loginItemEnabled()) return;
     const service = send(Id, objc.class("SMAppService"), "mainAppService", .{});
-    const registered = send(objc.NSInteger, service, "status", .{}) == SMAppServiceStatusEnabled;
-    if (enabled == registered) return;
     var err: ?Id = null;
     const ok = send(objc.BOOL, service, if (enabled) "registerAndReturnError:" else "unregisterAndReturnError:", .{&err});
     if (ok == objc.NO) {
@@ -218,9 +247,11 @@ fn applyLaunchOnStartup(enabled: bool) void {
 fn loadSaved() void {
     const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
     const display = send(?Id, defaults, "stringForKey:", .{nsString(defaults_display)}) orelse return;
+    const key_code = std.math.cast(u16, send(objc.NSInteger, defaults, "integerForKey:", .{nsString(defaults_key_code)})) orelse return;
+    const modifiers = std.math.cast(u32, send(objc.NSInteger, defaults, "integerForKey:", .{nsString(defaults_modifiers)})) orelse return;
     current = .{
-        .key_code = @intCast(send(objc.NSInteger, defaults, "integerForKey:", .{nsString(defaults_key_code)})),
-        .modifiers = @intCast(send(objc.NSInteger, defaults, "integerForKey:", .{nsString(defaults_modifiers)})),
+        .key_code = key_code,
+        .modifiers = modifiers,
         .display = send(Id, display, "retain", .{}),
     };
     _ = registerCurrent();
@@ -302,7 +333,7 @@ fn handleRecordingKey(event: Id) void {
         debug.log(nsString("shortcut cleared"));
         return finishRecording(true);
     }
-    if (modifiers & (Modifier.command | Modifier.option | Modifier.control) == 0 and !isFunctionKey(key_code)) {
+    if (modifiers & (Modifier.command | Modifier.option | Modifier.control) == 0 and functionKeyName(key_code) == null) {
         setHint(nsString("Include ⌃, ⌥ or ⌘ (plain F-keys are fine too)."), true);
         return;
     }
@@ -331,10 +362,6 @@ fn carbonModifiers(flags: objc.NSUInteger) u32 {
     if (flags & NSEventModifierFlagShift != 0) mods |= Modifier.shift;
     if (flags & NSEventModifierFlagCommand != 0) mods |= Modifier.command;
     return mods;
-}
-
-fn isFunctionKey(key_code: u16) bool {
-    return functionKeyName(key_code) != null;
 }
 
 fn functionKeyName(key_code: u16) ?[*:0]const u8 {
@@ -416,6 +443,11 @@ fn acceptsFirstResponder(_: Id, _: Sel) callconv(.c) objc.BOOL {
 fn resignFirstResponder(self: Id, _: Sel) callconv(.c) objc.BOOL {
     if (recording) cancelRecording(false);
     return objc.sendSuper(objc.BOOL, self, objc.class("NSButton"), "resignFirstResponder", .{});
+}
+
+fn windowDidResignKey(self: Id, _: Sel, notification: Id) callconv(.c) void {
+    const window = send(?Id, self, "window", .{});
+    if (recording and window != null and send(?Id, notification, "object", .{}) == window) cancelRecording(false);
 }
 
 fn keyDown(self: Id, _: Sel, event: Id) callconv(.c) void {

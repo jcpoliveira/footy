@@ -41,9 +41,9 @@ extern var NSFontAttributeName: Id;
 const label_width: objc.CGFloat = 180;
 const row_height: objc.CGFloat = 30;
 
-/// Adds the settings of `settings_store`'s engine to `page` from `top`; returns the bottom.
+/// Adds the settings of `settings_store`'s engine to `page`.
 /// Call again (on an emptied view) to show another model's settings.
-pub fn build(page: Id, top: objc.CGFloat, settings_store: *model_settings.Store) objc.CGFloat {
+pub fn build(page: Id, settings_store: *model_settings.Store) void {
     store = settings_store;
     const engine = store.engine;
     if (controller == null) {
@@ -61,7 +61,7 @@ pub fn build(page: Id, top: objc.CGFloat, settings_store: *model_settings.Store)
     advanced_view_count = 0;
 
     const m = ui.margin;
-    var y = top;
+    var y: objc.CGFloat = 0;
     const title = objc.concat(.{ nsString(engine.name), nsString(" settings") });
     ui.add(page, ui.label(title, ui.boldFont(13)), ui.rect(m, y, ui.page_width - 2 * m, 18), A.width | A.max_y);
     y += 28;
@@ -74,12 +74,14 @@ pub fn build(page: Id, top: objc.CGFloat, settings_store: *model_settings.Store)
 
     const test_button = ui.button("NSButton", nsString("▶ Test voice"), controller, "testVoice:");
     ui.add(page, test_button, ui.rect(m + label_width, y + 2, 130, 32), A.max_x | A.max_y);
+    send(void, test_button, "release", .{});
     y += 42;
 
     disclosure = ui.button("NSButton", nsString(""), controller, "toggleAdvanced:");
     send(void, disclosure, "setButtonType:", .{NSButtonTypePushOnPushOff});
     send(void, disclosure, "setBezelStyle:", .{NSBezelStyleDisclosure});
     ui.add(page, disclosure, ui.rect(m - 4, y, 20, 20), A.max_x | A.max_y);
+    send(void, disclosure, "release", .{});
     // The title is a borderless button too, so clicking "Advanced" toggles like the arrow.
     const title_button = ui.button("NSButton", nsString("Advanced"), controller, "advancedTitleClicked:");
     send(void, title_button, "setBordered:", .{objc.NO});
@@ -91,6 +93,7 @@ pub fn build(page: Id, top: objc.CGFloat, settings_store: *model_settings.Store)
     send(void, title_button, "setAttributedTitle:", .{advanced_title});
     send(void, advanced_title, "release", .{});
     ui.add(page, title_button, ui.rect(m + 16, y + 1, 72, 18), A.max_x | A.max_y);
+    send(void, title_button, "release", .{});
     y += 28;
 
     for (engine.settings, 0..) |setting, i| {
@@ -102,10 +105,8 @@ pub fn build(page: Id, top: objc.CGFloat, settings_store: *model_settings.Store)
     send(void, note, "setTextColor:", .{ui.color("secondaryLabelColor")});
     ui.add(page, note, ui.rect(m, y + 2, ui.page_width - 2 * m, 16), A.width | A.max_y);
     rememberAdvanced(note);
-    y += 22;
 
     setAdvancedHidden(true);
-    return y;
 }
 
 fn addRow(page: Id, index: usize, y: objc.CGFloat) void {
@@ -122,6 +123,7 @@ fn addRow(page: Id, index: usize, y: objc.CGFloat) void {
             send(void, popup, "setTarget:", .{controller});
             send(void, popup, "setAction:", .{objc.sel("choiceChanged:")});
             ui.add(page, popup, ui.rect(x, y, 250, 26), A.max_x | A.max_y);
+            send(void, popup, "release", .{});
             break :blk popup;
         },
         .slider => |slider| blk: {

@@ -168,9 +168,10 @@ fn onSelection(selected: ?Id) void {
         objc.send(Id, objc.class("NSCharacterSet"), "whitespaceAndNewlineCharacterSet", .{}),
     });
     if (objc.send(objc.NSUInteger, text, "length", .{}) == 0) {
-        return fail(if (selected != null) "speech: the selection is blank" else "speech: the clipboard has no text");
+        return fail("speech: the clipboard has no text");
     }
-    const spoken = prepare(utf8(text)) catch return fail("speech: out of memory");
+    const utf8_text = utf8(text) orelse return fail("speech: the text is not valid Unicode");
+    const spoken = prepare(utf8_text) catch return fail("speech: out of memory");
     if (spoken.len == 0) {
         allocator.free(spoken);
         return fail("speech: nothing left to read after removing Markdown");
@@ -188,7 +189,7 @@ fn onSelection(selected: ?Id) void {
 }
 
 /// Applies the emoji and Markdown settings. Emoji go first so emoticons such
-/// as ":-*" and "<3" are named before the Markdown pass strips `*` and `<`.
+/// as ":-*" are named before the Markdown pass strips `*`.
 fn prepare(raw: []const u8) ![:0]u8 {
     const named = if (settings.readEmoji()) try emoji.toSpeech(allocator, raw) else null;
     defer if (named) |n| allocator.free(n);
@@ -199,15 +200,16 @@ fn prepare(raw: []const u8) ![:0]u8 {
         allocator.dupeSentinel(u8, text, 0);
 }
 
-fn utf8(string: Id) [:0]const u8 {
-    return std.mem.span(objc.send([*:0]const u8, string, "UTF8String", .{}));
+/// Null when the string has no UTF-8 form, e.g. an unpaired UTF-16 surrogate.
+fn utf8(string: Id) ?[:0]const u8 {
+    return std.mem.span(objc.send(?[*:0]const u8, string, "UTF8String", .{}) orelse return null);
 }
 
 /// Queues `text` (ownership passes to the request on success) for speaking.
 fn start(text: [:0]u8, model: models.Active, snapshot: engine_mod.Snapshot) !void {
     const req = try allocator.create(Request);
     errdefer allocator.destroy(req);
-    const model_dir = try allocator.dupeSentinel(u8, utf8(model.dir), 0);
+    const model_dir = try allocator.dupeSentinel(u8, utf8(model.dir).?, 0);
     req.* = .{
         .id = current_id.fetchAdd(1, .acq_rel) +% 1,
         .text = text,
@@ -331,8 +333,10 @@ fn speak(req: *Request) void {
 
     req.engine.generate(req.text, &req.snapshot, .{ .context = req, .write = &enqueueSamples });
 
-    req.generation_done.store(true, .release);
-    if (req.pending_buffers.load(.acquire) == 0) _ = dispatch_semaphore_signal(req.finished);
+    // seq_cst on both sides: with release/acquire the worker and onBufferPlayed
+    // can each miss the other's write, and nobody signals `finished`.
+    req.generation_done.store(true, .seq_cst);
+    if (req.pending_buffers.load(.seq_cst) == 0) _ = dispatch_semaphore_signal(req.finished);
     _ = dispatch_semaphore_wait(req.finished, DISPATCH_TIME_FOREVER);
 
     os_unfair_lock_lock(&lock);
@@ -404,7 +408,7 @@ fn enqueueSamples(context: ?*anyopaque, samples: []const f32) bool {
 fn onBufferPlayed(context: ?*anyopaque, queue: AudioQueueRef, buffer: *AudioQueueBuffer) callconv(.c) void {
     const req: *Request = @ptrCast(@alignCast(context));
     _ = AudioQueueFreeBuffer(queue, buffer);
-    if (req.pending_buffers.fetchSub(1, .acq_rel) == 1 and req.generation_done.load(.acquire)) {
+    if (req.pending_buffers.fetchSub(1, .seq_cst) == 1 and req.generation_done.load(.seq_cst)) {
         _ = dispatch_semaphore_signal(req.finished);
     }
 }

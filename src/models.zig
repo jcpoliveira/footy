@@ -157,13 +157,12 @@ fn addRow(page: Id, model: *Model, index: usize, top: objc.CGFloat) void {
     send(void, detail, "setTextColor:", .{ui.color("secondaryLabelColor")});
     ui.add(page, detail, ui.rect(text_x, top + 20, width - buttons_width - 32, 16), A.width | A.max_y);
 
-    model.download_button = iconButton("arrow.down.circle", "Download", "download:");
-    model.unload_button = iconButton("eject", "Unload from memory", "unload:");
-    model.delete_button = iconButton("trash", "Delete from disk", "delete:");
-    for ([_]Id{ model.download_button, model.unload_button, model.delete_button }, [_][*:0]const u8{ "Download", "Unload from memory", "Delete from disk" }, 0..) |button, title, i| {
+    model.download_button = iconButton("arrow.down.circle", "Download", "download:", index);
+    model.unload_button = iconButton("eject", "Unload from memory", "unload:", index);
+    model.delete_button = iconButton("trash", "Delete from disk", "delete:", index);
+    for ([_]Id{ model.download_button, model.unload_button, model.delete_button }, 0..) |button, i| {
         const x = m + width - buttons_width + @as(objc.CGFloat, @floatFromInt(i)) * 34;
         ui.add(page, button, ui.rect(x, top + 2, 30, 28), A.min_x | A.max_y);
-        addHoverLabel(button, title, index);
     }
     const hover_width: objc.CGFloat = 150;
     model.hover_label = ui.label(nsString(""), ui.systemFont(11));
@@ -191,11 +190,13 @@ fn addRow(page: Id, model: *Model, index: usize, top: objc.CGFloat) void {
     }
 }
 
-/// A small push button showing an SF Symbol, with `title` as tooltip and accessibility label.
-fn iconButton(symbol: [*:0]const u8, title: [*:0]const u8, action: [*:0]const u8) Id {
+/// A small push button showing an SF Symbol, with `title` as tooltip, accessibility
+/// label and hover label in model `row`.
+fn iconButton(symbol: [*:0]const u8, title: [*:0]const u8, action: [*:0]const u8, row: usize) Id {
     const image = send(Id, objc.class("NSImage"), "imageWithSystemSymbolName:accessibilityDescription:", .{ nsString(symbol), nsString(title) });
     const button = send(Id, objc.class("NSButton"), "buttonWithImage:target:action:", .{ image, controller, objc.sel(action) });
     send(void, button, "setToolTip:", .{nsString(title)});
+    addHoverLabel(button, title, row);
     return button;
 }
 
@@ -256,7 +257,7 @@ fn showActiveSettings() void {
     const subviews = send(Id, send(Id, settings_view, "subviews", .{}), "copy", .{});
     defer send(void, subviews, "release", .{});
     send(void, subviews, "makeObjectsPerformSelector:", .{objc.sel("removeFromSuperview")});
-    _ = settings_ui.build(settings_view, 0, &models[active_index].store);
+    settings_ui.build(settings_view, &models[active_index].store);
 }
 
 /// Checked for the active model; only installed models can be chosen.
