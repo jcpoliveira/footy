@@ -1,0 +1,49 @@
+# Push a tag like v0.1.0 to build Footy.app, publish it as a GitHub release
+# and point Casks/footy.rb at it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14 # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          zig build test
+          zig build -Doptimize=ReleaseSafe -Dversion="$version"
+
+      - name: Sign (ad-hoc) and zip
+        run: |
+          codesign --force --deep --sign - zig-out/Footy.app
+          ditto -c -k --keepParent zig-out/Footy.app "Footy-$VERSION.zip"
+          echo "SHA256=$(shasum -a 256 "Footy-$VERSION.zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "Footy-$VERSION.zip" --title "Footy $VERSION" --generate-notes
+
+      - name: Update cask
+        run: |
+          git fetch origin main
+          git checkout main
+          sed -i '' -e "s/^  version \".*\"/  version \"$VERSION\"/" \
+                    -e "s/^  sha256 \".*\"/  sha256 \"$SHA256\"/" Casks/footy.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "footy $VERSION"
+          git push origin main

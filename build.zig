@@ -3,6 +3,8 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // Release builds pass the git tag (without the leading "v"); see .github/workflows/release.yml.
+    const version = b.option([]const u8, "version", "App version written to Info.plist") orelse "0.0.0-dev";
 
     // Prebuilt sherpa-onnx C API (Kokoro TTS runtime); downloaded once and cached by Zig.
     const fetch_sherpa = b.addSystemCommand(&.{"sh"});
@@ -43,7 +45,9 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "Footy.app/Contents/MacOS" } },
     });
     b.getInstallStep().dependOn(&install_exe.step);
-    b.getInstallStep().dependOn(&b.addInstallFile(b.path("macos/Info.plist"), "Footy.app/Contents/Info.plist").step);
+    const plist = std.mem.replaceOwned(u8, b.allocator, @embedFile("macos/Info.plist"), "@VERSION@", version) catch @panic("OOM");
+    const plist_file = b.addWriteFiles().add("Info.plist", plist);
+    b.getInstallStep().dependOn(&b.addInstallFile(plist_file, "Footy.app/Contents/Info.plist").step);
     for ([_][]const u8{ "libsherpa-onnx-c-api.dylib", "libonnxruntime.1.24.4.dylib" }) |lib| {
         const install_lib = b.addInstallFile(sherpa_dir.path(b, b.fmt("lib/{s}", .{lib})), b.fmt("Footy.app/Contents/Frameworks/{s}", .{lib}));
         b.getInstallStep().dependOn(&install_lib.step);

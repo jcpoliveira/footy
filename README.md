@@ -15,6 +15,24 @@ text-to-speech models. It has no Dock icon; a boot icon sits in the menu bar.
 AppKit is driven directly through the Objective-C runtime, so the code base
 is Zig only (no Swift or Objective-C sources).
 
+## Install
+
+```sh
+brew tap jcpoliveira/footy https://github.com/jcpoliveira/footy
+brew install --cask jcpoliveira/footy/footy   # the full name also trusts the tap
+```
+
+## Release
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The tag is the single source of truth for the version.
+`.github/workflows/release.yml` builds with `-Dversion=0.1.0` (written into
+`Info.plist`), publishes `Footy-0.1.0.zip` as a GitHub release, and commits the
+new `version` and `sha256` to `Casks/footy.rb`. Local builds report `0.0.0-dev`.
+
 ## Requirements
 
 - macOS 14+ on Apple Silicon (an x86_64 sherpa-onnx build is wired up but untested)
