@@ -102,7 +102,7 @@ var hint_label: Id = undefined;
 var recording = false;
 var current: ?Shortcut = null;
 
-/// Defaults domain of releases up to 0.0.3, whose bundle id was dev.jco.footy.
+/// Defaults domain of releases up to 0.0.4, whose bundle id was dev.jco.footy.
 const legacy_domain = "dev.jco.footy";
 
 /// Moves the options saved under the old bundle id into this app's defaults,
