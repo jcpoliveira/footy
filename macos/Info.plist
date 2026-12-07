@@ -5,7 +5,9 @@
 	<key>CFBundleExecutable</key>
 	<string>footy</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.jco.footy</string>
+	<string>io.github.jcpoliveira.footy</string>
+	<key>CFBundleIconFile</key>
+	<string>Footy</string>
 	<key>CFBundleName</key>
 	<string>Footy</string>
 	<key>CFBundlePackageType</key>

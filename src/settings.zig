@@ -102,6 +102,32 @@ var hint_label: Id = undefined;
 var recording = false;
 var current: ?Shortcut = null;
 
+/// Defaults domain of releases up to 0.0.3, whose bundle id was dev.jco.footy.
+const legacy_domain = "dev.jco.footy";
+
+/// Moves the options saved under the old bundle id into this app's defaults,
+/// then deletes the old domain. Must run before anything reads the defaults. Main thread.
+pub fn migrateLegacyDefaults() void {
+    const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
+    const legacy = send(?Id, defaults, "persistentDomainForName:", .{nsString(legacy_domain)}) orelse return;
+    // Nil when run outside the app bundle; the defaults then use another domain.
+    const domain = send(?Id, send(Id, objc.class("NSBundle"), "mainBundle", .{}), "bundleIdentifier", .{}) orelse return;
+    // Never overwrite options already saved under the new id.
+    if (send(?Id, defaults, "persistentDomainForName:", .{domain}) == null) {
+        const migrated = send(Id, legacy, "mutableCopy", .{});
+        defer send(void, migrated, "release", .{});
+        // Login Items registrations belong to the bundle id, so the new id starts outside them:
+        // let the first-launch step add Footy back unless the user had turned it off.
+        const launch = send(?Id, migrated, "objectForKey:", .{nsString(options[launch_option].defaults_key)});
+        if (launch == null or send(objc.BOOL, launch.?, "boolValue", .{}) == objc.YES) {
+            send(void, migrated, "removeObjectForKey:", .{nsString(defaults_launch_initialized)});
+        }
+        send(void, defaults, "setPersistentDomain:forName:", .{ migrated, domain });
+        debug.postLog(objc.concat(.{ nsString("settings: moved the saved options from "), nsString(legacy_domain) }));
+    }
+    send(void, defaults, "removePersistentDomainForName:", .{nsString(legacy_domain)});
+}
+
 /// Builds the tab page and registers the saved shortcut, if any.
 pub fn createPage() Id {
     const page = ui.flippedView(ui.rect(0, 0, ui.page_width, ui.page_height));

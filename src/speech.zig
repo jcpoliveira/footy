@@ -16,6 +16,7 @@ const selection = @import("selection.zig");
 const engine_mod = @import("engine.zig");
 const audio_output = @import("audio_output.zig");
 const beeps = @import("beeps.zig");
+const app = @import("app.zig");
 
 const Id = objc.Id;
 const nsString = objc.nsString;
@@ -111,7 +112,7 @@ var speaking_engine: ?*const engine_mod.Engine = null;
 var loaded_engine: ?*const engine_mod.Engine = null;
 
 pub fn init() void {
-    worker = dispatch_queue_create("dev.jco.footy.speech", null);
+    worker = dispatch_queue_create("io.github.jcpoliveira.footy.speech", null);
 }
 
 /// Speaks the selected text (or the clipboard, see Settings), or stops if already speaking. Main thread.
@@ -218,7 +219,7 @@ fn start(text: [:0]u8, model: models.Active, snapshot: engine_mod.Snapshot) !voi
         .snapshot = snapshot,
         .finished = dispatch_semaphore_create(0),
     };
-    speaking_id = req.id;
+    setSpeakingId(req.id);
     speaking_engine = model.engine;
     dispatch_async_f(worker, req, &run);
 }
@@ -266,7 +267,7 @@ fn unloadedOnMain(context: ?*anyopaque) callconv(.c) void {
 
 fn stop() void {
     _ = current_id.fetchAdd(1, .acq_rel);
-    speaking_id = 0;
+    setSpeakingId(0);
     os_unfair_lock_lock(&lock);
     defer os_unfair_lock_unlock(&lock);
     const req = active orelse return;
@@ -416,7 +417,13 @@ fn onBufferPlayed(context: ?*anyopaque, queue: AudioQueueRef, buffer: *AudioQueu
 /// Marks the request idle unless a newer one has started since.
 fn finishedOnMain(context: ?*anyopaque) callconv(.c) void {
     const id: u32 = @intCast(@intFromPtr(context));
-    if (speaking_id == id) speaking_id = 0;
+    if (speaking_id == id) setSpeakingId(0);
+}
+
+/// Keeps the menu bar icon in step with `speaking_id`. Main thread.
+fn setSpeakingId(id: u32) void {
+    speaking_id = id;
+    app.setSpeaking(id != 0);
 }
 
 fn finishedBeepOnMain(_: ?*anyopaque) callconv(.c) void {

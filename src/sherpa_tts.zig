@@ -6,6 +6,7 @@ const std = @import("std");
 const sherpa = @import("sherpa_onnx");
 const objc = @import("objc.zig");
 const debug = @import("debug.zig");
+const app = @import("app.zig");
 const engine_mod = @import("engine.zig");
 const text_pieces = @import("text_pieces.zig");
 
@@ -48,7 +49,10 @@ pub fn speakerId(names: []const []const u8, name: []const u8) i32 {
 }
 
 /// Creates the model, logging how long it took; `name` prefixes the log lines.
+/// The menu bar shows the loading icon meanwhile.
 pub fn create(name: []const u8, config: *const Config) ?*const Tts {
+    app.postLoading(true);
+    defer app.postLoading(false);
     const started = CFAbsoluteTimeGetCurrent();
     const tts: *const Tts = sherpa.SherpaOnnxCreateOfflineTts(config) orelse {
         debug.postLog(objc.nsFormat("{s}: could not load the model", .{name}));

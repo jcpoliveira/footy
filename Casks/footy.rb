@@ -15,6 +15,8 @@ cask "footy" do
 
   zap trash: [
     "~/Library/Application Support/Footy",
+    "~/Library/Preferences/io.github.jcpoliveira.footy.plist",
+    # Bundle id of 0.0.3 and earlier; Footy moves it to the new id on first launch.
     "~/Library/Preferences/dev.jco.footy.plist",
   ]
 

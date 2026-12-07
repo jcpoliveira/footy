@@ -38,7 +38,9 @@ pub fn build(b: *std.Build) void {
     exe.root_module.linkSystemLibrary("sherpa-onnx-c-api", .{});
     exe.root_module.addRPathSpecial("@executable_path/../Frameworks");
     exe.root_module.addImport("sherpa_onnx", sherpa_c.createModule());
-    exe.root_module.addAnonymousImport("boot.svg", .{ .root_source_file = b.path("assets/boot.svg") });
+    for ([_][]const u8{ "footy.svg", "active.svg", "loading.svg" }) |icon| {
+        exe.root_module.addAnonymousImport(icon, .{ .root_source_file = b.path(b.fmt("assets/{s}", .{icon})) });
+    }
 
     // zig-out/Footy.app: LSUIElement bundle, so `open zig-out/Footy.app` runs it
     // as a menu-bar-only agent with no Dock icon.
@@ -49,6 +51,7 @@ pub fn build(b: *std.Build) void {
     const plist = std.mem.replaceOwned(u8, b.allocator, @embedFile("macos/Info.plist"), "@VERSION@", version) catch @panic("OOM");
     const plist_file = b.addWriteFiles().add("Info.plist", plist);
     b.getInstallStep().dependOn(&b.addInstallFile(plist_file, "Footy.app/Contents/Info.plist").step);
+    b.getInstallStep().dependOn(&b.addInstallFile(b.path("macos/Footy.icns"), "Footy.app/Contents/Resources/Footy.icns").step);
     for ([_][]const u8{ "libsherpa-onnx-c-api.dylib", "libonnxruntime.1.24.4.dylib" }) |lib| {
         const install_lib = b.addInstallFile(sherpa_dir.path(b, b.fmt("lib/{s}", .{lib})), b.fmt("Footy.app/Contents/Frameworks/{s}", .{lib}));
         b.getInstallStep().dependOn(&install_lib.step);

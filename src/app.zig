@@ -27,14 +27,27 @@ const NSEventTypeRightMouseUp: objc.NSUInteger = 4;
 const window_width: objc.CGFloat = 520;
 const window_height: objc.CGFloat = 620;
 
-/// Menu bar icon; drawn as a template image so it follows light/dark menu bars.
-const boot_svg = @embedFile("boot.svg");
+/// Menu bar icons, one per state; all share one frame so switching never shifts the item.
+const Icon = enum { idle, loading, speaking };
+const icon_files = [_]struct { svg: []const u8, template: bool, description: [*:0]const u8 }{
+    // Template images follow light/dark menu bars; the speaking icon keeps its green.
+    .{ .svg = @embedFile("footy.svg"), .template = true, .description = "Footy" },
+    .{ .svg = @embedFile("loading.svg"), .template = true, .description = "Footy, loading the model" },
+    .{ .svg = @embedFile("active.svg"), .template = false, .description = "Footy, speaking" },
+};
+
+extern fn dispatch_async_f(queue: *anyopaque, context: ?*anyopaque, work: *const fn (?*anyopaque) callconv(.c) void) void;
+extern var _dispatch_main_q: u8;
 
 // AppKit state; only touched on the main thread.
 var ns_app: Id = undefined;
 var status_item: Id = undefined;
 var menu: Id = undefined;
 var window: Id = undefined;
+/// Main thread: images for `Icon` (null if AppKit could not read the SVG) and the state behind it.
+var icons: [icon_files.len]?Id = undefined;
+var speaking = false;
+var loading = false;
 
 /// Sets up the status item and runs the AppKit event loop. Must be called on the main thread.
 pub fn run() void {
@@ -49,6 +62,7 @@ pub fn run() void {
     });
     const controller = send(Id, send(Id, controller_class, "alloc", .{}), "init", .{});
 
+    settings.migrateLegacyDefaults();
     // Built up front so the Debug log and the global shortcut work before the window is first shown.
     speech.init();
     window = createWindow();
@@ -65,23 +79,55 @@ pub fn run() void {
 
     const status_bar = send(Id, objc.class("NSStatusBar"), "systemStatusBar", .{});
     status_item = send(Id, send(Id, status_bar, "statusItemWithLength:", .{NSVariableStatusItemLength}), "retain", .{});
-    const button = send(Id, status_item, "button", .{});
-    const image = send(?Id, send(Id, objc.class("NSImage"), "alloc", .{}), "initWithData:", .{
-        send(Id, objc.class("NSData"), "dataWithBytes:length:", .{ @as([*]const u8, boot_svg.ptr), @as(objc.NSUInteger, boot_svg.len) }),
-    });
-    if (image) |img| {
-        send(void, img, "setTemplate:", .{objc.YES});
-        send(void, img, "setAccessibilityDescription:", .{nsString("Footy")});
-        send(void, button, "setImage:", .{img});
-    } else {
-        send(void, button, "setTitle:", .{nsString("Footy")});
+    for (&icons, icon_files) |*icon, file| {
+        icon.* = send(?Id, send(Id, objc.class("NSImage"), "alloc", .{}), "initWithData:", .{
+            send(Id, objc.class("NSData"), "dataWithBytes:length:", .{ @as([*]const u8, file.svg.ptr), @as(objc.NSUInteger, file.svg.len) }),
+        });
+        if (icon.*) |img| {
+            send(void, img, "setTemplate:", .{@as(objc.BOOL, if (file.template) objc.YES else objc.NO)});
+            send(void, img, "setAccessibilityDescription:", .{nsString(file.description)});
+        }
     }
+    showIcon();
+    const button = send(Id, status_item, "button", .{});
     send(void, button, "setTarget:", .{controller});
     send(void, button, "setAction:", .{objc.sel("statusItemClicked:")});
     _ = send(objc.NSInteger, button, "sendActionOn:", .{NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp});
 
     objc.objc_autoreleasePoolPop(pool);
     send(void, ns_app, "run", .{});
+}
+
+/// The speech worker is busy with a read (or not). Main thread.
+pub fn setSpeaking(on: bool) void {
+    speaking = on;
+    showIcon();
+}
+
+/// A model starts or finishes loading into memory. Any thread.
+pub fn postLoading(on: bool) void {
+    dispatch_async_f(&_dispatch_main_q, null, if (on) &loadingOnMain else &loadedOnMain);
+}
+
+fn loadingOnMain(_: ?*anyopaque) callconv(.c) void {
+    loading = true;
+    showIcon();
+}
+
+fn loadedOnMain(_: ?*anyopaque) callconv(.c) void {
+    loading = false;
+    showIcon();
+}
+
+/// Loading wins over speaking: a read waits on the model before it makes a sound.
+fn showIcon() void {
+    const icon: Icon = if (loading) .loading else if (speaking) .speaking else .idle;
+    const button = send(Id, status_item, "button", .{});
+    if (icons[@intFromEnum(icon)]) |img| {
+        send(void, button, "setImage:", .{img});
+    } else {
+        send(void, button, "setTitle:", .{nsString("Footy")});
+    }
 }
 
 fn statusItemClicked(_: Id, _: Sel, sender: ?Id) callconv(.c) void {

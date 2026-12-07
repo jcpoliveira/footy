@@ -39,40 +39,13 @@ Then open the window from the menu bar icon. Download a model in **Models**,
 select it with its radio button, and record a shortcut in **Settings**.
 
 Data lives in `~/Library/Application Support/Footy/`: `models/` holds the
-downloaded models and `settings/<model>.json` their settings. App-wide
-options are stored in the app's user defaults (`dev.jco.footy`).
-
-## Project structure
-
-```
-build.zig                 build: app bundle, sherpa-onnx download, frameworks, tests
-tools/fetch-sherpa-onnx.sh  downloads and checksums the prebuilt sherpa-onnx C API
-macos/Info.plist          bundle metadata (LSUIElement: menu-bar-only app)
-assets/boot.svg           menu bar icon (template image)
-src/
-  main.zig                entry point
-  app.zig                 status item, menu, window with tabs
-  objc.zig                minimal Objective-C runtime bindings
-  ui.zig                  AppKit view helpers (flipped pages, labels, buttons)
-  settings.zig            Settings tab: shortcut recorder and app options
-  hotkey.zig              global shortcut via Carbon RegisterEventHotKey
-  selection.zig           selected text via Accessibility, falling back to a synthetic ⌘C
-  markdown.zig            Markdown → speakable text (with tests)
-  speech.zig              speech queue, streaming playback with AudioQueue, stop
-  engine.zig              TTS engine interface and declarative settings
-  model_settings.zig      per-model settings values, persisted as JSON
-  settings_ui.zig         settings controls generated from an engine's settings
-  models.zig              Models tab: list, active model, download and install
-  sherpa_tts.zig          helpers shared by the sherpa-onnx engines
-  text_pieces.zig         splits long text into pieces so memory stays bounded (with tests)
-  kokoro.zig              Kokoro engine: languages, voices, synthesis
-  kitten.zig              Kitten engine: voices, synthesis
-  debug.zig               Debug tab: clipboard, spoken text, event log
-```
+downloaded models and `settings/<model>.json` their settings.
 
 ## TODO
 
+- [x] Markdown table handling
 - [x] Emiji handling
+- [ ] better menu
 - [ ] URL handling
 - [ ] citation handling
 - [ ] white space handling
@@ -81,16 +54,13 @@ src/
 - [ ] read numbers normaly
 - [ ] support abreviation list and custom pronunciation
 - [ ] email cleaning (signatures and quoted replies)
-- [ ] table handling
-- [ ] lissening history and queue
+- [ ] history and queue
 - [ ] media keys support include next&prev
 - [ ] cli integrations
 - [ ] syncronus sentence higlighting
 - [ ] model parking/loading
-- [ ] better menu
 - [ ] floating overlay
-- [ ] Add [mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift) as an
-      engine backend, running models on the Apple Silicon GPU through MLX.
+- [ ] Add [mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift) as an engine backend, running models on the Apple Silicon GPU through MLX.
 - [ ] Support Qwen3-TTS 0.6B.
 - [ ] Support Qwen3-TTS 1.7B.
 - [ ] Support Orpheus (3B).
