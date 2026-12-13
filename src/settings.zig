@@ -42,11 +42,12 @@ const Option = struct {
 };
 
 const markdown_option = 0;
-const fallback_option = 1;
-const beep_before_option = 2;
-const beep_after_option = 3;
-const emoji_option = 4;
-const launch_option = 5;
+const urls_option = 1;
+const fallback_option = 2;
+const beep_before_option = 3;
+const beep_after_option = 4;
+const emoji_option = 5;
+const launch_option = 6;
 var options = [_]Option{
     .{
         .defaults_key = "MindfulOfMarkdown",
@@ -54,6 +55,13 @@ var options = [_]Option{
         .description = "Skip Markdown syntax: heading marks, list bullets, table pipes, emphasis and " ++
             "link URLs. Tables and code blocks are announced; code is not read.",
         .default = false,
+    },
+    .{
+        .defaults_key = "ShortenUrls",
+        .title = "Shorten URLs",
+        .description = "Read web addresses by their domain: https://www.github.com/a/b becomes " ++
+            "\"link to github.com\".",
+        .default = true,
     },
     .{
         .defaults_key = "FallbackToClipboard",
@@ -212,6 +220,11 @@ fn onHotkey() void {
 /// Whether text is converted from Markdown before speaking. Main thread.
 pub fn mindfulOfMarkdown() bool {
     return options[markdown_option].enabled;
+}
+
+/// Whether URLs are read as "link to" their domain. Main thread.
+pub fn shortenUrls() bool {
+    return options[urls_option].enabled;
 }
 
 /// Whether emoji and emoticons are read by name. Main thread.

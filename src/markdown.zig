@@ -8,17 +8,23 @@
 //! Blockquote markers and list bullets are removed; ordered list numbers stay.
 //!
 //! Inline: emphasis/strikethrough markers, backticks, escapes and HTML tags are
-//! removed; links keep only their text; images (Markdown or <img>) become
-//! a sentence of their own, "Image skipped."; URLs are reduced to their
-//! host name; HTML entities are decoded; footnote references and :emoji:
-//! shortcodes are dropped.
+//! removed; links keep only their text (or their URL when the text is
+//! empty); images (Markdown or <img>) become a sentence of their own,
+//! "Image skipped."; with `shorten_urls`, URLs are read as "link to" their
+//! host name (see urls.zig); HTML entities are decoded; footnote references
+//! and :emoji: shortcodes are dropped.
 
 const std = @import("std");
+const urls = @import("urls.zig");
 const Allocator = std.mem.Allocator;
 
+pub const Options = struct {
+    shorten_urls: bool,
+};
+
 /// Returns the speakable text. The caller owns the result.
-pub fn toSpeech(gpa: Allocator, markdown: []const u8) Allocator.Error![:0]u8 {
-    var converter: Converter = .{ .gpa = gpa };
+pub fn toSpeech(gpa: Allocator, markdown: []const u8, options: Options) Allocator.Error![:0]u8 {
+    var converter: Converter = .{ .gpa = gpa, .shorten_urls = options.shorten_urls };
     errdefer converter.out.deinit(gpa);
     try converter.run(markdown);
     const out = &converter.out;
@@ -30,6 +36,7 @@ const Fence = struct { char: u8, len: usize, language: ?[]const u8 };
 
 const Converter = struct {
     gpa: Allocator,
+    shorten_urls: bool,
     out: std.ArrayList(u8) = .empty,
     /// Where the current block starts in `out`; null between blocks.
     block_start: ?usize = null,
@@ -218,15 +225,27 @@ const Converter = struct {
         for (bytes) |byte| try c.put(byte);
     }
 
-    /// Writes a URL as its host name, e.g. "https://www.example.com/a?b" -> "example.com".
+    /// Writes a URL, shortened to "link to example.com" when `shorten_urls` is on.
     fn putUrl(c: *Converter, url: []const u8) Allocator.Error!void {
-        if (std.mem.startsWith(u8, url, "mailto:")) return c.putSlice(url["mailto:".len..]);
-        const scheme_end = std.mem.indexOf(u8, url, "://") orelse {
-            // An e-mail address, or "www.…" without a scheme.
-            if (std.mem.indexOfScalar(u8, url, '@') != null) return c.putSlice(url);
-            return c.putSlice(hostName(url));
-        };
-        try c.putSlice(hostName(url[scheme_end + 3 ..]));
+        if (!c.shorten_urls) return c.putSlice(url);
+        const s = urls.spoken(url);
+        if (s.link) try c.putSlice(urls.link_prefix);
+        try c.putSlice(s.text);
+    }
+
+    /// Writes text without Markdown meaning (code spans), still shortening URLs.
+    fn putPlain(c: *Converter, s: []const u8) Allocator.Error!void {
+        var i: usize = 0;
+        while (i < s.len) {
+            const url_end = if (c.shorten_urls) urls.urlEnd(s, i) else null;
+            if (url_end) |end| {
+                try c.putUrl(s[i..end]);
+                i = end;
+                continue;
+            }
+            try c.put(s[i]);
+            i += 1;
+        }
     }
 
     fn inlineText(c: *Converter, s: []const u8) Allocator.Error!void {
@@ -248,7 +267,7 @@ const Converter = struct {
                 '`' => {
                     const n = runLength(s, i);
                     if (findRun(s, i + n, '`', n)) |close| {
-                        try c.putSlice(std.mem.trim(u8, s[i + n .. close], " "));
+                        try c.putPlain(std.mem.trim(u8, s[i + n .. close], " "));
                         i = close + n;
                     } else i += n;
                     continue;
@@ -268,7 +287,10 @@ const Converter = struct {
                         }
                     }
                     if (parseLink(s, i)) |link| {
-                        try c.inlineText(link.text);
+                        // "[](https://x.com)" has nothing to say but its URL.
+                        if (std.mem.trim(u8, link.text, " \t").len == 0 and isWebUrl(link.target)) {
+                            try c.putUrl(link.target);
+                        } else try c.inlineText(link.text);
                         i = link.end;
                         continue;
                     }
@@ -311,12 +333,13 @@ const Converter = struct {
                     i = end;
                     continue;
                 },
-                'h', 'w' => if (bareUrlEnd(s, i)) |end| {
-                    try c.putUrl(s[i..end]);
-                    i = end;
-                    continue;
+                else => if (c.shorten_urls and std.ascii.isAlphanumeric(ch)) {
+                    if (urls.urlEnd(s, i)) |end| {
+                        try c.putUrl(s[i..end]);
+                        i = end;
+                        continue;
+                    }
                 },
-                else => {},
             }
             try c.put(ch);
             i += 1;
@@ -324,15 +347,6 @@ const Converter = struct {
     }
 };
 
-/// "user@www.example.com:8080/path?q" -> "example.com".
-fn hostName(authority_and_path: []const u8) []const u8 {
-    var host = authority_and_path;
-    if (std.mem.indexOfAny(u8, host, "/?#")) |end| host = host[0..end];
-    if (std.mem.lastIndexOfScalar(u8, host, '@')) |at| host = host[at + 1 ..];
-    if (std.mem.indexOfScalar(u8, host, ':')) |port| host = host[0..port];
-    if (std.mem.startsWith(u8, host, "www.")) host = host[4..];
-    return host;
-}
 
 // Block helpers. `line` is always the content after indentation and blockquote markers.
 
@@ -549,19 +563,32 @@ fn isEmphasisDelimiter(ch: u8, prev: u8, next: u8) bool {
     return true;
 }
 
-const Link = struct { text: []const u8, end: usize };
+/// Link text and, for `[text](target "title")`, the target; empty otherwise.
+const Link = struct { text: []const u8, target: []const u8 = "", end: usize };
 
 /// `[text](target)`, `[text][ref]` or `[text]` starting at the '['.
 fn parseLink(s: []const u8, open: usize) ?Link {
     const close = matching(s, open, '[', ']') orelse return null;
     const text = s[open + 1 .. close];
     var end = close + 1;
+    var target: []const u8 = "";
     if (end < s.len and s[end] == '(') {
-        end = (matching(s, end, '(', ')') orelse return null) + 1;
+        const paren = matching(s, end, '(', ')') orelse return null;
+        const inside = std.mem.trim(u8, s[end + 1 .. paren], " \t");
+        target = std.mem.trim(u8, inside[0 .. std.mem.indexOfAny(u8, inside, " \t") orelse inside.len], "<>");
+        end = paren + 1;
     } else if (end < s.len and s[end] == '[') {
         end = (matching(s, end, '[', ']') orelse return null) + 1;
     }
-    return .{ .text = text, .end = end };
+    return .{ .text = text, .target = target, .end = end };
+}
+
+/// A link target worth saying, unlike "#install" or "docs/a.md".
+fn isWebUrl(target: []const u8) bool {
+    for ([_][]const u8{ "https://", "http://", "www.", "mailto:" }) |prefix| {
+        if (std.mem.startsWith(u8, target, prefix)) return true;
+    }
+    return false;
 }
 
 /// Index of the bracket closing the one at `open`, honouring nesting and escapes.
@@ -658,20 +685,12 @@ fn shortcodeEnd(s: []const u8, colon: usize) ?usize {
     return i + 1;
 }
 
-/// End of a bare URL ("https://…" or "www.…") starting at a word boundary.
-fn bareUrlEnd(s: []const u8, start: usize) ?usize {
-    if (start > 0 and std.mem.indexOfScalar(u8, " \t(\"'", s[start - 1]) == null) return null;
-    const rest = s[start..];
-    if (!std.mem.startsWith(u8, rest, "https://") and !std.mem.startsWith(u8, rest, "http://") and !std.mem.startsWith(u8, rest, "www.")) return null;
-    var end = start;
-    while (end < s.len and std.mem.indexOfScalar(u8, " \t<>\"", s[end]) == null) end += 1;
-    // Sentence punctuation right after a URL is not part of it.
-    while (end > start and std.mem.indexOfScalar(u8, ".,;:!?)'", s[end - 1]) != null) end -= 1;
-    return end;
+fn expectSpeech(markdown: []const u8, expected: []const u8) !void {
+    return expectSpeechWith(markdown, expected, .{ .shorten_urls = true });
 }
 
-fn expectSpeech(markdown: []const u8, expected: []const u8) !void {
-    const actual = try toSpeech(std.testing.allocator, markdown);
+fn expectSpeechWith(markdown: []const u8, expected: []const u8, options: Options) !void {
+    const actual = try toSpeech(std.testing.allocator, markdown, options);
     defer std.testing.allocator.free(actual);
     try std.testing.expectEqualStrings(expected, actual);
 }
@@ -725,8 +744,22 @@ test "links, images and URLs keep only what is worth saying" {
     try expectSpeech("Intro\n![a](a.png) ![b](b.png)\nOutro", "Intro.\nImage skipped.\nImage skipped.\nOutro.");
     try expectSpeech("- ![a](a.png) item", "Image skipped.\nitem.");
     try expectSpeech("| A | B |\n|---|---|\n| ![a](a.png) | x |", "Table.\nA, B.\nImage skipped.\nx.");
-    try expectSpeech("Go to https://www.github.com/k2-fsa/sherpa-onnx.", "Go to github.com.");
-    try expectSpeech("Mail <me@example.com> or <https://x.org/path>", "Mail me@example.com or x.org.");
+    try expectSpeech("Go to https://www.github.com/k2-fsa/sherpa-onnx.", "Go to link to github.com.");
+    try expectSpeech("Mail <me@example.com> or <https://x.org/path>", "Mail me@example.com or link to x.org.");
+    try expectSpeech("Mail <mailto:me@example.com>", "Mail me@example.com.");
+    try expectSpeech("Bold **https://x.com/a** and `https://y.org/b`", "Bold link to x.com and link to y.org.");
+    try expectSpeech("Clone github.com/jcpoliveira/footy", "Clone link to github.com.");
+    try expectSpeech("[https://x.com/a/b](https://x.com/a/b)", "link to x.com.");
+    try expectSpeech("See [](https://www.x.com/a) now.", "See link to x.com now.");
+    try expectSpeech("[](#top) Back", "Back.");
+    try expectSpeech("Read [setup](#install) and [notes](docs/a.md).", "Read setup and notes.");
+}
+
+test "URLs are read in full when not shortened" {
+    const keep: Options = .{ .shorten_urls = false };
+    try expectSpeechWith("Go to https://x.com/a/b.", "Go to https://x.com/a/b.", keep);
+    try expectSpeechWith("See <https://x.org/path> and [](https://y.org/a)", "See https://x.org/path and https://y.org/a.", keep);
+    try expectSpeechWith("See [the docs](https://x.org/path)", "See the docs.", keep);
 }
 
 test "emphasis markers are removed but literal symbols survive" {

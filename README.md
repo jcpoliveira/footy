@@ -8,6 +8,8 @@ text-to-speech models. Inspired by amazin STT app [Handy](https://handy.computer
 - Press the shortcut again to stop.
 - Optionally rewrites Markdown before reading: heading marks, bullets and
   table pipes are dropped, and tables and code blocks are announced.
+- Optionally shortens URLs to their domain: `https://www.github.com/a/b` is
+  read as "link to github.com".
 - Models: Kokoro (8 languages, 49 voices) and Kitten (English, 8 voices),
   run on-device with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
 - Disclaimer: This project makes extensive use of AI Assisted technics. 
@@ -35,7 +37,7 @@ brew install --cask jcpoliveira/footy/footy   # the full name also trusts the ta
 
 ```sh
 zig build            # builds zig-out/Footy.app
-zig build test       # unit tests (Markdown, emoji, text pieces)
+zig build test       # unit tests (Markdown, URLs, emoji, text pieces)
 open zig-out/Footy.app
 ```
 

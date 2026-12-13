@@ -11,6 +11,7 @@ const debug = @import("debug.zig");
 const models = @import("models.zig");
 const settings = @import("settings.zig");
 const markdown = @import("markdown.zig");
+const urls = @import("urls.zig");
 const emoji = @import("emoji.zig");
 const selection = @import("selection.zig");
 const engine_mod = @import("engine.zig");
@@ -189,16 +190,17 @@ fn onSelection(selected: ?Id) void {
     beeps.playStart();
 }
 
-/// Applies the emoji and Markdown settings. Emoji go first so emoticons such
-/// as ":-*" are named before the Markdown pass strips `*`.
+/// Applies the emoji, Markdown and URL settings. Emoji go first so emoticons
+/// such as ":-*" are named before the Markdown pass strips `*`. The Markdown
+/// pass shortens URLs itself, as it knows which ones are link targets.
 fn prepare(raw: []const u8) ![:0]u8 {
     const named = if (settings.readEmoji()) try emoji.toSpeech(allocator, raw) else null;
     defer if (named) |n| allocator.free(n);
     const text = named orelse raw;
-    return if (settings.mindfulOfMarkdown())
-        markdown.toSpeech(allocator, text)
-    else
-        allocator.dupeSentinel(u8, text, 0);
+    const shorten_urls = settings.shortenUrls();
+    if (settings.mindfulOfMarkdown()) return markdown.toSpeech(allocator, text, .{ .shorten_urls = shorten_urls });
+    if (shorten_urls) return urls.toSpeech(allocator, text);
+    return allocator.dupeSentinel(u8, text, 0);
 }
 
 /// Null when the string has no UTF-8 form, e.g. an unpaired UTF-16 surrogate.
