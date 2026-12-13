@@ -10,13 +10,17 @@ text-to-speech models. Inspired by amazin STT app [Handy](https://handy.computer
   table pipes are dropped, and tables and code blocks are announced.
 - Models: Kokoro (8 languages, 49 voices) and Kitten (English, 8 voices),
   run on-device with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
-  Each model has its own settings (voice, speed, pauses, …).
+- Disclaimer: This project makes extensive use of AI Assisted technics. 
+- Disclaimer: Portions of this codebase were generated via AI-assisted generaton.
+  This project is provided "as-is" without warranty of any kind, express or implied.
+
 
 ## Install
 
 ```sh
 brew tap jcpoliveira/footy https://github.com/jcpoliveira/footy
 brew install --cask jcpoliveira/footy/footy   # the full name also trusts the tap
+
 ```
 
 ## Requirements
