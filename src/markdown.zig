@@ -3,12 +3,13 @@
 //! Block level: headings, list items, table rows and footnotes become separate
 //! sentences (a period is added when missing so the voice pauses). Tables are
 //! announced with "Table." and read row by row; code blocks are announced
-//! ("Go code block skipped.") instead of read. Front matter, horizontal rules, table
+//! ("Go code block skipped.", "Mermaid diagram skipped.") instead of read. Front matter, horizontal rules, table
 //! delimiter rows, link reference definitions and HTML comments are dropped.
 //! Blockquote markers and list bullets are removed; ordered list numbers stay.
 //!
 //! Inline: emphasis/strikethrough markers, backticks, escapes and HTML tags are
-//! removed; links and images keep only their text; URLs are reduced to their
+//! removed; links keep only their text; images (Markdown or <img>) become
+//! a sentence of their own, "Image skipped."; URLs are reduced to their
 //! host name; HTML entities are decoded; footnote references and :emoji:
 //! shortcodes are dropped.
 
@@ -65,6 +66,10 @@ const Converter = struct {
             if (openingFence(line)) |f| {
                 fence = f;
                 if (f.language) |language| {
+                    if (std.mem.eql(u8, language, "Mermaid")) {
+                        try c.sentence("Mermaid diagram skipped");
+                        continue;
+                    }
                     var buf: [64]u8 = undefined;
                     try c.sentence(std.fmt.bufPrint(&buf, "{s} code block skipped", .{language}) catch unreachable);
                 } else try c.sentence("Code block skipped");
@@ -152,6 +157,16 @@ const Converter = struct {
         try out.append(c.gpa, '\n');
     }
 
+    /// Images interrupt the current block with a sentence of their own;
+    /// any text after the image continues in a new block.
+    fn skipImage(c: *Converter) Allocator.Error!void {
+        const paragraph_open = c.paragraph_open;
+        try c.endBlock();
+        try c.out.appendSlice(c.gpa, "Image skipped.\n");
+        c.beginBlock();
+        c.paragraph_open = paragraph_open;
+    }
+
     fn sentence(c: *Converter, text: []const u8) Allocator.Error!void {
         try c.endBlock();
         c.beginBlock();
@@ -181,7 +196,7 @@ const Converter = struct {
             const cell = std.mem.trim(u8, row[cell_start..i], " \t");
             cell_start = i + 1;
             if (cell.len == 0) continue;
-            if (!first) try c.putSlice(", ");
+            if (!first and c.out.items.len > c.block_start.?) try c.putSlice(", ");
             first = false;
             try c.inlineText(cell);
         }
@@ -240,7 +255,7 @@ const Converter = struct {
                 },
                 '!' => if (i + 1 < s.len and s[i + 1] == '[') {
                     if (parseLink(s, i + 1)) |image| {
-                        try c.inlineText(image.text);
+                        try c.skipImage();
                         i = image.end;
                         continue;
                     }
@@ -262,6 +277,7 @@ const Converter = struct {
                     switch (angle.kind) {
                         .url => try c.putUrl(angle.inner),
                         .line_break => try c.put(' '),
+                        .image => try c.skipImage(),
                         .tag => {},
                     }
                     i = angle.end;
@@ -388,6 +404,7 @@ const spoken_languages = [_]struct { []const []const u8, ?[]const u8 }{
     .{ &.{ "tf", "terraform", "hcl" }, "Terraform" },
     .{ &.{ "diff", "patch" }, "Diff" },
     .{ &.{"zig"}, "Zig" },
+    .{ &.{"mermaid"}, "Mermaid" },
     .{ &.{"swift"}, "Swift" },
     .{ &.{"java"}, "Java" },
     .{ &.{"c"}, "C" },
@@ -566,7 +583,7 @@ fn matching(s: []const u8, open: usize, left: u8, right: u8) ?usize {
 }
 
 const Angle = struct {
-    kind: enum { url, line_break, tag },
+    kind: enum { url, line_break, image, tag },
     inner: []const u8,
     end: usize,
 };
@@ -589,8 +606,14 @@ fn parseAngle(s: []const u8, open: usize) ?Angle {
     if (name_start >= inner.len or !std.ascii.isAlphabetic(inner[name_start])) return null;
     var name_end = name_start;
     while (name_end < inner.len and std.ascii.isAlphanumeric(inner[name_end])) name_end += 1;
-    const is_break = std.ascii.eqlIgnoreCase(inner[name_start..name_end], "br");
-    return .{ .kind = if (is_break) .line_break else .tag, .inner = inner, .end = close + 1 };
+    const name = inner[name_start..name_end];
+    const kind: @FieldType(Angle, "kind") = if (std.ascii.eqlIgnoreCase(name, "br"))
+        .line_break
+    else if (name_start == 0 and std.ascii.eqlIgnoreCase(name, "img"))
+        .image
+    else
+        .tag;
+    return .{ .kind = kind, .inner = inner, .end = close + 1 };
 }
 
 const Entity = struct { codepoint: u21, end: usize };
@@ -688,6 +711,7 @@ test "code blocks are announced with their language, inline code is read" {
     try expectSpeech("```js title=\"app.js\"\nx()\n```", "JavaScript code block skipped.");
     try expectSpeech("```{.python}\nx = 1\n```", "Python code block skipped.");
     try expectSpeech("```elixir\nIO.puts 1\n```", "elixir code block skipped.");
+    try expectSpeech("```mermaid\ngraph TD; A-->B\n```", "Mermaid diagram skipped.");
     try expectSpeech("```text\nplain\n```\n~~~\ncode\n~~~", "Code block skipped.\nCode block skipped.");
     try expectSpeech("Call `toSpeech()` and ``a ` b``.", "Call toSpeech() and a ` b.");
 }
@@ -695,7 +719,12 @@ test "code blocks are announced with their language, inline code is read" {
 test "links, images and URLs keep only what is worth saying" {
     try expectSpeech("See [the docs](https://example.com/a/b \"Docs\").", "See the docs.");
     try expectSpeech("Read [this][ref].\n\n[ref]: https://example.com", "Read this.");
-    try expectSpeech("![A boot](boot.svg) here", "A boot here.");
+    try expectSpeech("![A boot](boot.svg) here", "Image skipped.\nhere.");
+    try expectSpeech("See <img src=\"a.png\" alt=\"A boot\"> here", "See.\nImage skipped.\nhere.");
+    try expectSpeech("![](a.png)", "Image skipped.");
+    try expectSpeech("Intro\n![a](a.png) ![b](b.png)\nOutro", "Intro.\nImage skipped.\nImage skipped.\nOutro.");
+    try expectSpeech("- ![a](a.png) item", "Image skipped.\nitem.");
+    try expectSpeech("| A | B |\n|---|---|\n| ![a](a.png) | x |", "Table.\nA, B.\nImage skipped.\nx.");
     try expectSpeech("Go to https://www.github.com/k2-fsa/sherpa-onnx.", "Go to github.com.");
     try expectSpeech("Mail <me@example.com> or <https://x.org/path>", "Mail me@example.com or x.org.");
 }
