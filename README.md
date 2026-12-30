@@ -70,4 +70,6 @@ downloaded models and `settings/<model>.json` their settings.
 - [ ] Support Qwen3-TTS 0.6B.
 - [ ] Support Qwen3-TTS 1.7B.
 - [ ] Support Orpheus (3B).
+- [ ] Support Ming-3.0-tts (0.5B).
+- [ ] Support Phonon (31M).
 - [ ] figure out if we can load a model (maybe SmolVLM-256M-Instruct) that can describe pictures, mermaid diagrams, etc
