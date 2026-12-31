@@ -72,4 +72,5 @@ downloaded models and `settings/<model>.json` their settings.
 - [ ] Support Orpheus (3B).
 - [ ] Support Ming-3.0-tts (0.5B).
 - [ ] Support Phonon (31M).
+- [ ] Support [kokoro_tts_eu_pt](https://huggingface.co/logus2k/kokoro_tts_eu_pt) for European Portuguese (pt-PT), using [TugaPhone](https://github.com/TigreGotico/tugaphone) for phonemization instead of espeak-ng.
 - [ ] figure out if we can load a model (maybe SmolVLM-256M-Instruct) that can describe pictures, mermaid diagrams, etc
